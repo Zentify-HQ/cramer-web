@@ -3,8 +3,63 @@ from flask import Flask, render_template, request, jsonify
 app = Flask(__name__)
 
 
+def get_label_variabel(n):
+    """Menghasilkan label variabel sesuai ordo matriks."""
+    if n <= 4:
+        return ["x", "y", "z", "w"][:n]
+    return [f"x{i+1}" for i in range(n)]
+
+
+def hitung_determinan_gauss(matrix):
+    """Menghitung determinan menggunakan Eliminasi Gauss (O(n^3)), aman untuk ordo hingga 10x10."""
+    n = len(matrix)
+    m = [row[:] for row in matrix]
+    det = 1.0
+    swaps = 0
+
+    for i in range(n):
+        # Partial pivoting untuk stabilitas numerik
+        pivot_row = max(range(i, n), key=lambda r: abs(m[r][i]))
+        if abs(m[pivot_row][i]) < 1e-12:
+            return 0.0, {
+                "metode": "Eliminasi Gauss (Segitiga Atas)",
+                "catatan": f"Ditemukan pivot nol pada kolom {i+1}, sehingga determinan bernilai 0.",
+                "diagonal": [],
+                "swaps": swaps,
+                "upper": [[round(v, 4) for v in row] for row in m],
+            }
+
+        if pivot_row != i:
+            m[i], m[pivot_row] = m[pivot_row], m[i]
+            swaps += 1
+
+        pivot = m[i][i]
+        det *= pivot
+
+        for r in range(i + 1, n):
+            factor = m[r][i] / pivot
+            for c in range(i, n):
+                m[r][c] -= factor * m[i][c]
+
+    if swaps % 2 == 1:
+        det = -det
+
+    diagonal = [round(m[i][i], 4) for i in range(n)]
+    tanda = "(-1)" if swaps % 2 == 1 else "(+1)"
+    ekspansi_str = (
+        f"{tanda} × " + " × ".join([str(d) for d in diagonal]) + f" = {round(det, 4)}"
+    )
+
+    return det, {
+        "metode": "Eliminasi Gauss (Segitiga Atas)",
+        "catatan": f"Terdapat {swaps} kali pertukaran baris (tanda determinan: {tanda}).",
+        "ekspansi": ekspansi_str,
+        "upper": [[round(v, 4) for v in row] for row in m],
+    }
+
+
 def hitung_determinan_detail(matrix):
-    """Menghitung determinan sekaligus mengembalikan langkah ekspansi kofaktor."""
+    """Memilih Ekspansi Kofaktor untuk ordo ≤ 3 dan Eliminasi Gauss untuk ordo ≥ 4."""
     n = len(matrix)
 
     if n == 1:
@@ -18,6 +73,11 @@ def hitung_determinan_detail(matrix):
         langkah = f"({a} × {d}) - ({b} × {c}) = {round(a*d, 4)} - {round(b*c, 4)} = {round(val, 4)}"
         return val, langkah
 
+    # Ordo 4x4 hingga 10x10 menggunakan Eliminasi Gauss agar cepat & tidak timeout
+    if n >= 4:
+        return hitung_determinan_gauss(matrix)
+
+    # Ordo 3x3 menggunakan Ekspansi Kofaktor lengkap
     det = 0
     suku_teks = []
     rincian_minor = []
@@ -42,15 +102,17 @@ def hitung_determinan_detail(matrix):
                 "posisi": f"M₁{c+1}",
                 "tanda": tanda_str,
                 "elemen": elemen,
-                "minor": sub_matrix,
                 "det_minor": round(sub_det, 4),
-                "rumus_minor": sub_langkah if n == 3 else f"det = {round(sub_det, 4)}",
-                "kontribusi": round(kontribusi, 4),
+                "rumus_minor": sub_langkah,
             }
         )
 
     ekspansi_str = " ".join(suku_teks) + f" = {round(det, 4)}"
-    return det, {"ekspansi": ekspansi_str, "rincian": rincian_minor}
+    return det, {
+        "metode": "Ekspansi Kofaktor (Baris 1)",
+        "ekspansi": ekspansi_str,
+        "rincian": rincian_minor,
+    }
 
 
 def ganti_kolom(matrix, col_idx, konstanta):
@@ -71,12 +133,20 @@ def hitung():
         data = request.get_json()
         matrix = data["matrix"]
         konstanta = data["konstanta"]
-        label_var = ["x", "y", "z", "w"]
         n = len(matrix)
 
+        if n < 2 or n > 10:
+            return (
+                jsonify({"error": "Ordo matriks harus antara 2×2 hingga 10×10."}),
+                400,
+            )
+
+        label_var = get_label_variabel(n)
         det_utama, detail_utama = hitung_determinan_detail(matrix)
 
         hasil = {
+            "ordo": n,
+            "label_var": label_var,
             "matrix_utama": matrix,
             "det_utama": round(det_utama, 4),
             "detail_utama": detail_utama,
